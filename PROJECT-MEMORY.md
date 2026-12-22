@@ -4,7 +4,7 @@
 > project. Then run the startup checklist in the next section. This is the
 > authoritative continuity handoff for the current project state.
 
-Last updated: 2026-12-22 (Asia/Kolkata)
+Last updated: 2026-12-23 (Asia/Kolkata)
 
 ## 1. Current Snapshot
 
@@ -14,13 +14,52 @@ Last updated: 2026-12-22 (Asia/Kolkata)
 - Main release branch: `stable`
 - Repository visibility: public, which permits unauthenticated WordPress update
   downloads. Moving it to private requires an authenticated update service.
-- Current theme version: `0.3.16`
-- Current known release: `auto-v0.3.16`
-- Current known code commit: `aa00d9a` (`Refresh CloudPanel page cache locally after newsroom and WordPress updates`)
+- Current theme version: `0.3.19`
+- Current known release: `auto-v0.3.19`
+- Current known code commit: `f91e941` (`Trim feed boilerplate and select substantive reports across publishers`)
 - WordPress was verified running version 7.2 at this checkpoint.
 - The live site is theme-first. The InfoSecNexus Toolkit features are bundled
   into the theme and the separate toolkit plugin is not required on this site.
-- December 22, 2026. Production is running `0.3.16`. The same Live Brief URL
+- December 23, 2026. The owner requested useful official reporting across all
+  ten editorial categories and step-by-step update guidance on related posts.
+  Keep the server scheduler. No separate draft, new API billing, ChatGPT login
+  or account automation was added. The site selects and excerpts primary
+  sources automatically. Human review is specific to the cited vendor records.
+- Theme `0.3.17` (`893907a`) added AWS, Chrome, Microsoft Update Guide and
+  Google Threat Intelligence to the twelve existing providers. Archive page one
+  reads cached dated links from `infosecnexus_topic_updates`. No visitor feed
+  requests. The rolling brief selects up to eight recent stories with attribution.
+  Exclude stale, undated and future items, catalog roundups, and promotional
+  listings. Never assign the first CVE of a grouped bulletin to the entire item.
+  Resolve a breaking story by its saved key before falling back to the slug.
+  Existing URLs, manual protections and historical posts remain intact.
+- Theme `0.3.18` (`126b4ed`) added the Apple and ServiceNow procedures and
+  evidence reviewed against Apple 150281 and ServiceNow KB3241765. Keep command
+  text inside code tags. WordPress had replaced the two ASCII hyphens of an
+  Ubuntu flag with an en dash. Update procedures now cover seven product or
+  package types when applicable. Do not infer fixed versions from range bounds.
+  Theme `0.3.19` further filters empty summaries and trims feed boilerplate.
+- The scheduled December 23 run at 00:15 IST published two new stories, 5467
+  and 5469. Verified both were updated in place with their matching vendor
+  steps, keeping the original slugs, authors and publication dates. No bulk
+  migration and no manual newsletter delivery. The 49 untracked reference
+  files under `new_design/` are unrelated and were kept out of all releases.
+- Production verification on December 23 at 00:26 IST. Private database and
+  theme backups verified before each release. Actions 51062672510, 51140855102
+  and 51141876201 passed. WordPress installed 0.3.19 and the local cache purge
+  returned 200. All 242 installed files matched the published ZIP and all 88
+  theme PHP files passed lint. The original 306 non-rolling public post/page
+  hashes and site settings matched the baseline. All 308 non-rolling hashes
+  matched the immediate pre-0.3.19 snapshot. All three active fingerprints
+  reproduced correctly. At verification there were 309 public posts/pages,
+  ten editorial archives with updates, 16 healthy providers, eight stories
+  in the Live Brief and five applicable update guides. Counts will change.
+- 32 feed selection and guide checks plus existing evidence, SEO, reliability,
+  cache and email fixtures passed. JS and CSS lint passed. Production passed
+  26 Playwright checks for SEO, category indexing and search. Anonymous views
+  at 1366, 768 and 390px returned current content with intact command flags,
+  no horizontal overflow and no browser errors. No production form submitted.
+- December 22, 2026. Production was running `0.3.16`. The same Live Brief URL
   returned December 22 to the author and December 18 to anonymous readers.
   Cloudflare returned `DYNAMIC`. The public URL purge returned HTTP 400.
   CloudPanel Varnish on the origin held the December 18 HTML for about 97 hours
@@ -1374,11 +1413,10 @@ Rules:
 
 - Daily content setting is enabled on the current live site.
 - Hook: `infosecnexus_publish_daily_content`.
-- WordPress recurrence: `twicedaily`.
-- Intended windows: near 6:30 AM and 6:30 PM in the WordPress site timezone.
-- WordPress cron is traffic-driven, so execution can be later than the exact
-  minute. Use a real server cron invoking `wp cron event run --due-now` if exact
-  timing becomes a requirement.
+- The live WordPress event recurs every 900 seconds. A five-minute server cron
+  runs due events under the existing lock. Source caches last 15 minutes for
+  priority feeds and 30 minutes for general feeds. The daily newsletter event
+  remains at 07:15 IST. A poll with unchanged facts does not redate the article.
 - Appearance > InfoSecNexus Setup can force an immediate source refresh.
 - The live source cache is intentionally short and public page caches are
   purged after successful publication.
