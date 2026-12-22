@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace InfoSecNexus\Theme\Toolkit;
 
 require_once __DIR__ . '/class-newsroom-editorial.php';
+require_once __DIR__ . '/class-cloudpanel-cache.php';
 
 /**
  * Demo content importer.
@@ -31,6 +32,7 @@ final class Demo_Content {
 	 */
 	public static function boot(): void {
 		Newsroom_Editorial::boot();
+		add_action( 'init', array( CloudPanel_Cache::class, 'boot' ), 1 );
 		add_action( 'admin_menu', array( __CLASS__, 'admin_menu' ) );
 		add_action( 'admin_init', array( __CLASS__, 'handle_import' ) );
 		add_action( 'admin_init', array( __CLASS__, 'maybe_auto_seed' ) );
@@ -1481,6 +1483,12 @@ final class Demo_Content {
 		}
 		do_action( 'litespeed_purge_all' );
 		do_action( 'rt_nginx_helper_purge_all' );
+
+		if ( CloudPanel_Cache::queue() ) {
+			// The public hostname can point to a CDN that rejects PURGE requests.
+			do_action( 'infosecnexus_daily_cache_purged', $urls, $post_ids );
+			return;
+		}
 
 		$home_host = strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) );
 		foreach ( $urls as $url ) {

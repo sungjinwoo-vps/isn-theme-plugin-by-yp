@@ -6,6 +6,15 @@
  */
 
 namespace {
+	/** Optional CloudPanel auto-prepend controller. */
+	class ClpVarnish {
+		public function isEnabled(): bool { return false; }
+		public function getServer(): ?string { return null; }
+		public static function getCacheTagPrefix(): string { return ''; }
+		public static function getCacheLifetime(): int { return 0; }
+		public static function setCacheLifetime( int $seconds ): void {}
+	}
+
 	if ( ! defined( 'ABSPATH' ) ) {
 		define( 'ABSPATH', __DIR__ );
 	}
