@@ -4,7 +4,7 @@
 > project. Then run the startup checklist in the next section. This is the
 > authoritative continuity handoff for the current project state.
 
-Last updated: 2026-11-20 (Asia/Kolkata)
+Last updated: 2026-12-22 (Asia/Kolkata)
 
 ## 1. Current Snapshot
 
@@ -14,13 +14,44 @@ Last updated: 2026-11-20 (Asia/Kolkata)
 - Main release branch: `stable`
 - Repository visibility: public, which permits unauthenticated WordPress update
   downloads. Moving it to private requires an authenticated update service.
-- Current theme version: `0.3.15`
-- Current known release: `auto-v0.3.15`
-- Current known code commit: `7d01660` (`Style Daily Cyber Brief email to match InfoSecNexus`)
-- WordPress was verified running version 7.1.4 at this checkpoint.
+- Current theme version: `0.3.16`
+- Current known release: `auto-v0.3.16`
+- Current known code commit: `aa00d9a` (`Refresh CloudPanel page cache locally after newsroom and WordPress updates`)
+- WordPress was verified running version 7.2 at this checkpoint.
 - The live site is theme-first. The InfoSecNexus Toolkit features are bundled
   into the theme and the separate toolkit plugin is not required on this site.
-- Latest verification on November 20: production is running `0.3.15`. The Daily
+- December 22, 2026. Production is running `0.3.16`. The same Live Brief URL
+  returned December 22 to the author and December 18 to anonymous readers.
+  Cloudflare returned `DYNAMIC`. The public URL purge returned HTTP 400.
+  CloudPanel Varnish on the origin held the December 18 HTML for about 97 hours
+  with a seven-day lifetime. Direct WordPress output was current. A local purge
+  for this site restored the public brief, homepage, blog and category listings.
+  DNS, registrar, Cloudflare settings and publication schedules are unchanged.
+- The theme now batches published post and page changes, including the WP-CLI
+  newsroom cron, into a single site-tag purge at shutdown. CloudPanel's injected
+  WordPress controller supplies the web settings. CLI checks the corresponding
+  local site's settings in the standard CloudPanel layout. The integration
+  targets only local Varnish, caps the runtime cache lifetime at 300 seconds
+  without enabling disabled caching, and schedules one retry on failure.
+  Static files retain their existing handling. The configured host default is
+  unchanged. Verify effective TTL from the anonymous HTML response.
+- The new host and current key supplied by the owner were verified. Keep the
+  updated connection record and current PEM in the private ignored `.tmp/`
+  directory. The old host record and the legacy filename used by the preview
+  helpers are obsolete. Recheck those helpers before using preview on this host.
+  The previous isolated preview directory was absent on December 22.
+- Actions run `51029757057` succeeded. Verified private database/theme backups
+  before release. Native WordPress update and independent release comparison
+  passed for all 241 files, along with 87 PHP syntax checks. All 307 published
+  post/page content hashes and the theme, plugin and branding settings matched.
+  Cache fixtures covered the lifetime limit, host and tag validation, fallback,
+  batching and retry. The installed CLI callbacks returned one local HTTP 200
+  and reset cache age to zero on the brief, homepage, blog, category, feed and
+  sitemap without editing a post. Anonymous browsers at 1440, 768 and 390px
+  all displayed the December 22, 1:15 PM IST source snapshot, with no admin
+  bar, horizontal overflow or page errors. The latest standalone posts (5320
+  and 5317, December 19) were also present on public listings.
+- Earlier verification on November 20: production was running `0.3.15`. The Daily
   Cyber Brief uses an ivory and orange HTML email with the existing wordmark,
   linked article cards, a Live Brief button and the signed unsubscribe link.
   Zoho remains active. The next scheduled digest is November 21 at 7:15 AM IST.
@@ -1113,8 +1144,9 @@ This repository is public. Never add any of the following to this file or Git:
 - `.env`, production `wp-config.php`, session cookies, or browser exports.
 - Backup archives containing the live database or uploads.
 
-The local convention for a temporarily staged live SSH key is
-`.tmp/isn-live.pem`. The `.tmp` directory is not tracked and must be transferred
+The current private SSH key is the owner-provided dated PEM in `.tmp/`.
+Older preview helpers reference the previous filename `.tmp/isn-live.pem`.
+The `.tmp` directory is not tracked and must be transferred
 separately through secure media or a password manager. Live SSH host, username,
 and hosting credentials must also remain in secure records, not this public
 file. On a new computer, obtain them from the owner or hosting dashboard.
