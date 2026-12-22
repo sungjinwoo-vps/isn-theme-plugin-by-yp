@@ -591,7 +591,7 @@ final class Live_Intelligence {
 			$source_state[ $key ] = array( ! empty( $status['ok'] ), ! empty( $status['stale'] ) );
 		}
 		ksort( $source_state );
-		$fingerprint = hash( 'sha256', self::CONTENT_SCHEMA_VERSION . '|rolling-4|' . $date . '|' . self::items_fingerprint( $selected ) . '|' . (string) wp_json_encode( $source_state ) . '|' . (string) wp_json_encode( self::brief_remediation_guides() ) );
+		$fingerprint = hash( 'sha256', self::CONTENT_SCHEMA_VERSION . '|rolling-5|' . $date . '|' . self::items_fingerprint( $selected ) . '|' . (string) wp_json_encode( $source_state ) . '|' . (string) wp_json_encode( self::brief_remediation_guides() ) );
 		$posts = array(
 			array(
 				'kind'        => 'rolling',
@@ -771,7 +771,7 @@ final class Live_Intelligence {
 		$selected = $sources = $topics = array();
 		foreach ( array_merge( array_slice( $urgent, 0, 3 ), $reports, $patches, $advisories, $database ) as $item ) {
 			$source = (string) ( $item['source_key'] ?? '' );
-			$limit  = self::is_report( $item ) || Patch_Guide::for_item( $item ) ? 1 : 2;
+			$limit  = empty( $item['active_exploitation'] ) && ( self::is_report( $item ) || Patch_Guide::for_item( $item ) ) ? 1 : 2;
 			$key    = self::item_identity_key( $item );
 			$topic  = self::item_topic_key( $item );
 			if ( '' === $key || isset( $selected[ $key ] ) || ( $sources[ $source ] ?? 0 ) >= $limit
@@ -843,6 +843,9 @@ final class Live_Intelligence {
 				$content .= ' · Deadline for covered US federal civilian agencies: ' . esc_html( (string) $item['due_date'] );
 			}
 			$content .= '</p>';
+			if ( ! empty( $item['vendor_review']['remediation'] ) ) {
+				$content .= '<p>' . esc_html( $item['vendor_review']['remediation'] ) . ' ' . self::reviewed_vendor_link( $item['vendor_review'] ) . '</p>';
+			}
 			$guide = Patch_Guide::for_item( $item );
 			if ( $guide && ! isset( $guides_shown[ $guide['label'] ] ) ) {
 				$content .= Patch_Guide::render( $item );
@@ -979,7 +982,7 @@ final class Live_Intelligence {
 		if ( ! empty( $review ) ) {
 			$content .= '<p><strong>Vendor applicability:</strong> ' . esc_html( (string) $review['applicability'] ) . ' ' . self::reviewed_vendor_link( $review ) . '</p>';
 			$content .= '<p><strong>Vendor evidence reviewed:</strong> <time datetime="' . esc_attr( (string) $review['reviewed'] ) . '">' . esc_html( wp_date( 'F j, Y', (int) strtotime( (string) $review['reviewed'] . ' 00:00:00 UTC' ) ) ) . '</time>. ' . esc_html( (string) $review['source_revision'] ) . '</p>';
-			$actions = (array) $review['actions'];
+			$actions = (array) ( $review['actions'] ?? $actions );
 			$checks = (array) $review['validation'];
 		}
 		$technical = (string) ( $item['technical_description'] ?? '' );
@@ -996,7 +999,7 @@ final class Live_Intelligence {
 		if ( ! empty( $item['solutions'] ) ) {
 			$content .= '<p>' . esc_html( (string) $item['solutions'] ) . ' ' . self::source_link( (string) ( $item['technical_url'] ?? $item['url'] ?? '' ), 'CNA remediation guidance' ) . '</p>';
 		}
-		if ( ! $review && Patch_Guide::for_item( $item ) ) {
+		if ( empty( $review['actions'] ) && Patch_Guide::for_item( $item ) ) {
 			$content .= Patch_Guide::render( $item );
 		} else {
 			$content .= '<ol>';
@@ -1914,6 +1917,9 @@ cat /etc/os-release</code></pre><p>These read-only commands report the running k
 			if ( self::is_catalog_roundup( $item ) ) {
 				continue;
 			}
+			if ( 'msrc' === ( $item['source_key'] ?? '' ) ) {
+				$item['title'] = (string) preg_replace( '/\bon on Windows\b/i', 'on Windows', $item['title'] );
+			}
 			if ( self::is_grouped( $item ) ) {
 				// No attribution of a roundup's exploitation, score or product to its first CVE.
 				$item['cve'] = '';
@@ -2345,6 +2351,9 @@ cat /etc/os-release</code></pre><p>These read-only commands report the running k
 		);
 
 		foreach ( $patterns as $category => $pattern ) {
+			if ( 'web-security' === $category && preg_match( '/\bApple (?:ios|ipados)\b/i', $text ) && ! preg_match( '/\b(?:webkit|safari|browser|web)\b/i', $text ) ) {
+				continue;
+			}
 			if ( 1 === preg_match( $pattern, $text ) ) {
 				$categories[] = $category;
 			}

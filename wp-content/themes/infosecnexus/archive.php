@@ -66,7 +66,7 @@ $pin_rolling = is_category()
 										<summary><?php echo esc_html( 'How to update · ' . $update['guide']['label'] ); ?></summary>
 										<ol>
 											<?php foreach ( $update['guide']['steps'] as $step ) : ?>
-												<li><?php echo esc_html( $step ); ?></li>
+												<li><?php echo wp_kses( \InfoSecNexus\Theme\Toolkit\Patch_Guide::step_html( $step ), array( 'code' => array() ) ); ?></li>
 											<?php endforeach; ?>
 										</ol>
 										<a href="<?php echo esc_url( $update['guide']['url'] ); ?>" rel="noopener"><?php esc_html_e( 'Official update instructions', 'infosecnexus' ); ?></a>

@@ -10,6 +10,32 @@ final class Patch_Guide {
 	public static function for_item( array $item ): array {
 		$key = $item['source_key'] ?? '';
 		$title = (string) ( $item['title'] ?? '' );
+		$vendor = strtolower( trim( (string) ( $item['vendor'] ?? '' ) ) );
+		$product = (string) ( $item['product'] ?? '' );
+		if ( 'apple' === $vendor && preg_match( '/^(?:Apple )?(?:iOS(?: and iPadOS)?|iPadOS)$/iD', $product ) ) {
+			return array(
+				'label' => 'iPhone and iPad',
+				'url'   => 'https://support.apple.com/en-us/118575',
+				'steps' => array(
+					'Open Settings → General → About. Match the model and OS version to the Apple security notice for this issue.',
+					'Back up the device, connect to power and join Wi-Fi. If the device is managed, check with your administrator about the update policy.',
+					'Open Settings → General → Software Update and install the supported update that addresses the issue. If no matching release is available, check device eligibility with Apple or your administrator.',
+					'After restart, check the version again in About and compare it with the applicable security release.',
+				),
+			);
+		}
+		if ( 'servicenow' === $vendor && preg_match( '/^(?:ServiceNow )?AI Platform$/iD', $product ) ) {
+			return array(
+				'label' => 'ServiceNow AI Platform',
+				'url'   => 'https://support.servicenow.com/kb?id=kb_article_view&sysparm_article=KB2179089',
+				'steps' => array(
+					'In each instance, open System Diagnostics → Stats and record the build name and build tag. Compare that release family and patch with the advisory.',
+					'For a hosted instance, check the patch history in Now Support. If the build already includes the fix, verify it and stop. Ask Support to confirm coverage if the build is unclear.',
+					'If an update is required, test the approved target in a non-production instance before scheduling production. Self-hosted administrators should use the release-specific installation instructions from Support.',
+					'Verify the new build and upgrade history. Test sign-in, custom workflows and integrations before closing the change.',
+				),
+			);
+		}
 		if ( 'ubuntu' === $key && preg_match( '/^USN-\d+-\d+\b/', $title, $notice ) ) {
 			return array(
 				'label' => 'Ubuntu packages',
@@ -74,6 +100,15 @@ final class Patch_Guide {
 		return array();
 	}
 
+	/** Protect literal command flags from WordPress smart punctuation. */
+	public static function step_html( string $step ): string {
+		return (string) preg_replace(
+			'~\b(cat /etc/os-release|apt policy|sudo apt update|sudo apt install --only-upgrade|uname -r|winver)\b~',
+			'<code>$1</code>',
+			esc_html( $step )
+		);
+	}
+
 	/** Keep the advisory and the platform instructions independently attributable. */
 	public static function render( array $item ): string {
 		$guide = self::for_item( $item );
@@ -82,7 +117,7 @@ final class Patch_Guide {
 		}
 		$html = '<p><strong>How to update · ' . esc_html( $guide['label'] ) . '</strong></p><ol>';
 		foreach ( $guide['steps'] as $step ) {
-			$html .= '<li>' . esc_html( $step ) . '</li>';
+			$html .= '<li>' . self::step_html( $step ) . '</li>';
 		}
 		return $html . '</ol><p><a href="' . esc_url( $guide['url'] ) . '" rel="noopener">Official update instructions</a></p>';
 	}

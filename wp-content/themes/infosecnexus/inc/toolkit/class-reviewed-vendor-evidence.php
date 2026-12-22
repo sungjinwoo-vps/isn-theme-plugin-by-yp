@@ -66,6 +66,30 @@ final class Reviewed_Vendor_Evidence {
 	/** Facts below were checked against these public vendor pages on the stated date. */
 	private static function records(): array {
 		return array(
+			'CVE-2026-145459' => array(
+				'product_pattern' => '/\bApple\s+(?:iOS|iPadOS)\b/i',
+				'reviewed' => '2026-12-23',
+				'source' => 'Apple security release for iOS and iPadOS',
+				'url' => 'https://support.apple.com/en-us/150281',
+				'source_revision' => 'MobileBackup section of the 27.3.1 release notes.',
+				'applicability' => 'Check the device list under MobileBackup. The iPad model and generation both matter.',
+				'remediation' => 'Apple documents the MobileBackup fix in iOS 27.3.1 and iPadOS 27.3.1 for eligible devices. For another release branch, check its own security notes.',
+				'inventory' => array( 'Record the exact model and OS build under Settings → General → About. For a fleet, compare the device management inventory with Apple’s supported models.' ),
+				'validation' => array( 'Verify that the device reports the expected build after restarting.', 'Confirm the device can complete a backup and that managed devices report their updated version.' ),
+				'additional_sources' => array( array( 'title' => 'Apple device update instructions', 'url' => 'https://support.apple.com/en-us/118575' ) ),
+			),
+			'CVE-2026-138442' => array(
+				'product_pattern' => '/\bServiceNow AI Platform\b/i',
+				'reviewed' => '2026-12-23',
+				'source' => 'ServiceNow KB3241765',
+				'url' => 'https://support.servicenow.com/kb?id=kb_article_view&sysparm_article=KB3241765',
+				'source_revision' => 'December 2026 advisory updated December 21.',
+				'applicability' => 'Use the release family and patch identifiers in KB3241765. This advisory covers several issues. The exploitation report concerns CVE-2026-138442.',
+				'remediation' => 'ServiceNow lists builds that already include the correction. If your build is listed, no additional patch for this issue is needed. Self-hosted operators should install the applicable fix if still outstanding.',
+				'inventory' => array( 'List production and non-production instances separately. Record each release family, build tag and hosting model before using the vendor table.' ),
+				'validation' => array( 'Match the running build on each instance against the updated release list in KB3241765.', 'Check for notices from ServiceNow about the affected instance and follow up with Support on any discrepancy.' ),
+				'additional_sources' => array( array( 'title' => 'ServiceNow patch scheduling', 'url' => 'https://support.servicenow.com/kb?id=kb_article_view&sysparm_article=KB2179089' ) ),
+			),
 			'CVE-2026-19868' => array(
 				'product_pattern' => '/\bSonicOS\b/i',
 				'reviewed' => '2026-11-10',

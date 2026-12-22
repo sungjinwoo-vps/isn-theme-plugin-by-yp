@@ -52,6 +52,17 @@ foreach ( range( 1, 15 ) as $i ) {
 $selected = call_private( 'select_rolling_items', array_merge( $records, array( $report, $group ) ) );
 check( 4 === count( $selected ) && in_array( $group, $selected, true ) && in_array( $report, $selected, true ), 'Two database records at most, alongside reports and guides.' );
 check( 4 === count( Patch_Guide::for_item( $group )['steps'] ), 'Ubuntu notices should have a verifiable procedure.' );
+check( str_contains( Patch_Guide::render( $group ), '<code>sudo apt install --only-upgrade</code>' ), 'Protect double hyphens from smart punctuation.' );
+check( ! str_contains( Patch_Guide::step_html( '<script>winver</script>' ), '<script>' ), 'Only literal command markup should survive.' );
+$phone = array( 'title' => 'Apple iOS and iPadOS SQL injection', 'product' => 'iOS and iPadOS', 'vendor' => 'Apple', 'cve' => 'CVE-2026-145459' ) + $seed;
+$instance = array( 'title' => 'ServiceNow AI Platform', 'product' => 'ServiceNow AI Platform', 'vendor' => 'ServiceNow', 'cve' => 'CVE-2026-138442' ) + $seed;
+check( ! in_array( 'web-security', call_private( 'item_categories', $phone ), true ), 'A local database issue does not imply a web application.' );
+check( 2 === count( call_private( 'select_rolling_items', array( $phone, $instance ) ) ), 'Retain independent urgent records even when both have update instructions.' );
+$apple_body = Live_Intelligence::article_for_item( $phone, 'Test' )['content'];
+$instance_body = Live_Intelligence::article_for_item( $instance, 'Test' )['content'];
+check( str_contains( $apple_body, '27.3.1' ) && str_contains( $apple_body, 'Software Update' ), 'Device-specific evidence and steps must match.' );
+check( str_contains( $instance_body, 'KB3241765' ) && str_contains( $instance_body, 'Self-hosted' ), 'Cloud instance fixes need vendor applicability.' );
+check( ! str_contains( Live_Intelligence::article_for_item( array( 'cve' => $seed['cve'] ) + $phone, 'Test' )['content'], '27.3.1' ), 'Do not leak an issue-specific release into another iOS advisory.' );
 check( ! Patch_Guide::for_item( array( 'source_key' => 'chrome_security', 'title' => 'Stable Channel Update for ChromeOS' ) ), 'Desktop steps must not be offered to ChromeOS readers.' );
 check( ! Patch_Guide::for_item( array( 'source_key' => 'msrc', 'title' => 'Chromium on Windows' ) ), 'A Windows mention is not a Windows Update.' );
 check( str_contains( Patch_Guide::render( array( 'source_key' => 'wordpress_security', 'title' => 'WordPress 1.2 Security Release' ) ), 'Dashboard' ), 'Core notices should have dashboard steps.' );

@@ -3,7 +3,7 @@ Contributors: infosecnexus
 Requires at least: 6.5
 Tested up to: 7.0
 Requires PHP: 8.1
-Stable tag: 0.3.17
+Stable tag: 0.3.18
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -25,6 +25,10 @@ InfoSecNexus WordPress Theme, Copyright 2026 InfoSecNexus.
 InfoSecNexus is distributed under the terms of the GNU GPL.
 
 == Changelog ==
+
+= 0.3.18 =
+* Preserves command flags when WordPress applies smart punctuation to an article.
+* Adds device and instance update steps for Apple and ServiceNow with matching vendor release notes.
 
 = 0.3.17 =
 * Adds dated official updates to category archives and source-specific update instructions to the Live Brief and matching articles.
