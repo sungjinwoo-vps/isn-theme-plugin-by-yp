@@ -591,7 +591,7 @@ final class Live_Intelligence {
 			$source_state[ $key ] = array( ! empty( $status['ok'] ), ! empty( $status['stale'] ) );
 		}
 		ksort( $source_state );
-		$fingerprint = hash( 'sha256', self::CONTENT_SCHEMA_VERSION . '|rolling-5|' . $date . '|' . self::items_fingerprint( $selected ) . '|' . (string) wp_json_encode( $source_state ) . '|' . (string) wp_json_encode( self::brief_remediation_guides() ) );
+		$fingerprint = hash( 'sha256', self::CONTENT_SCHEMA_VERSION . '|rolling-6|' . $date . '|' . self::items_fingerprint( $selected ) . '|' . (string) wp_json_encode( $source_state ) . '|' . (string) wp_json_encode( self::brief_remediation_guides() ) );
 		$posts = array(
 			array(
 				'kind'        => 'rolling',
@@ -730,6 +730,31 @@ final class Live_Intelligence {
 		return str_replace( '&hellip;', '…', self::clean_text( $text, 70 ) );
 	}
 
+	/** Headlines without substantive details can remain in the dated archive links. */
+	private static function brief_summary( array $item ): string {
+		$text = trim( (string) ( $item['description'] ?? '' ) );
+		$key = $item['source_key'] ?? '';
+		if ( 'aws_security' === $key ) {
+			$text = (string) preg_replace( '/^Bulletin ID:.+?Description:\s*/i', '', $text );
+		} elseif ( 'chrome_security' === $key ) {
+			$text = (string) preg_replace( '/\s+(?:A full list of changes|If you find new issues|Security Fixes and Rewards).*/i', '', $text );
+		} elseif ( 'ubuntu' === $key && preg_match( '/This update corrects flaws in the following subsystems:\s*[-–]\s*([^;]+);\s*[-–]\s*([^;]+);\s*[-–]\s*([^;]+);/ui', $text, $parts ) ) {
+			$text = sprintf( 'Ubuntu lists fixes for %s, %s and %s among the affected subsystems. See the notice for the complete list and packages for each release.', $parts[1], $parts[2], $parts[3] );
+		}
+		$text = self::reader_summary( $text );
+		if ( $text === ( $item['title'] ?? '' ) || preg_match( '/^(?:information (?:published|updated)|details unavailable|no description(?: available)?|n\/a)[. ]*$/iD', $text ) ) {
+			return '';
+		}
+		if ( self::is_report( $item ) && ! empty( $item['source'] ) && preg_match( '/^Learn how (.+)$/i', $text, $matches ) ) {
+			$text = $item['source'] . ' explains how ' . $matches[1];
+		}
+		// Stop before a cut-off sentence. Do not split dotted software versions.
+		if ( preg_match( '/^(.+[.!?])\s+[^.!?]*(?:…|\.{3})$/u', $text, $matches ) ) {
+			return $matches[1];
+		}
+		return $text;
+	}
+
 	/** Give the reader a dated, attributed headline before the technical details. */
 	private static function brief_lead( array $items ): string {
 		$lead = $items[0];
@@ -748,7 +773,7 @@ final class Live_Intelligence {
 	private static function select_rolling_items( array $items ): array {
 		$reports = $urgent = $patches = $advisories = $database = array();
 		foreach ( $items as $item ) {
-			if ( empty( $item['url'] ) || empty( $item['title'] ) || empty( $item['description'] ) ) {
+			if ( empty( $item['url'] ) || empty( $item['title'] ) || '' === self::brief_summary( $item ) ) {
 				continue;
 			}
 			if ( self::is_report( $item ) ) {
@@ -771,7 +796,7 @@ final class Live_Intelligence {
 		$selected = $sources = $topics = array();
 		foreach ( array_merge( array_slice( $urgent, 0, 3 ), $reports, $patches, $advisories, $database ) as $item ) {
 			$source = (string) ( $item['source_key'] ?? '' );
-			$limit  = empty( $item['active_exploitation'] ) && ( self::is_report( $item ) || Patch_Guide::for_item( $item ) ) ? 1 : 2;
+			$limit  = ! empty( $item['active_exploitation'] ) || 'nvd' === $source ? 2 : 1;
 			$key    = self::item_identity_key( $item );
 			$topic  = self::item_topic_key( $item );
 			if ( '' === $key || isset( $selected[ $key ] ) || ( $sources[ $source ] ?? 0 ) >= $limit
@@ -831,7 +856,7 @@ final class Live_Intelligence {
 				$section = $next_section;
 			}
 			$content .= '<h3 id="brief-item-' . (int) $index . '">' . esc_html( (string) $item['title'] ) . '</h3>';
-			$summary = self::reader_summary( (string) ( $item['description'] ?? '' ) );
+			$summary = self::brief_summary( $item );
 			if ( '' !== $summary && $summary !== $item['title'] ) {
 				$content .= '<p>' . esc_html( $summary ) . '</p>';
 			}
