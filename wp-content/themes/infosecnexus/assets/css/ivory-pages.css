@@ -1,4 +1,51 @@
 /* Warm editorial surfaces shared by every native WordPress page. */
+.topic-updates {
+  padding: clamp(1rem, 2.4vw, 1.65rem);
+  margin-bottom: 1.7rem;
+  background: var(--iv-surface);
+  border-radius: 1.5rem;
+  box-shadow: var(--iv-shadow);
+  overflow-wrap: anywhere;
+}
+
+.topic-updates h2 {
+  margin: 0 0 0.9rem;
+  font-size: clamp(1.25rem, 2vw, 1.6rem);
+}
+
+.topic-updates__item + .topic-updates__item {
+  border-top: 1px solid var(--iv-edge);
+  margin-top: 0.9rem;
+  padding-top: 0.9rem;
+}
+
+.topic-updates__item small {
+  display: block;
+  color: var(--iv-muted);
+  margin-bottom: 0.2rem;
+}
+
+.topic-updates__item a {
+  color: var(--iv-ink);
+  font-weight: 750;
+  text-underline-offset: 0.18em;
+}
+
+.topic-updates__item a:hover, .topic-updates__item span, .topic-updates__item summary {
+  color: var(--iv-link);
+}
+
+.topic-updates__item summary {
+  padding: 0.65rem 0;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.topic-updates__item li {
+  margin-bottom: 0.65rem;
+  line-height: 1.6;
+}
+
 :root body.cinematic-editorial.ivory-editorial {
   --iv-bg: #f5f0e9;
   --iv-surface: #fbf8f3;

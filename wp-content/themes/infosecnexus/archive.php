@@ -52,6 +52,31 @@ $pin_rolling = is_category()
 	</header>
 	<div class="layout-shell">
 		<section class="content-area">
+			<?php if ( is_category() && ! is_paged() && $queried instanceof WP_Term && class_exists( \InfoSecNexus\Theme\Toolkit\Live_Intelligence::class ) ) : ?>
+				<?php $updates = \InfoSecNexus\Theme\Toolkit\Live_Intelligence::topic_updates( $queried->slug ); ?>
+				<?php if ( $updates ) : ?>
+					<section class="topic-updates" aria-labelledby="updates-heading">
+						<h2 id="updates-heading"><?php esc_html_e( 'Latest from official sources', 'infosecnexus' ); ?></h2>
+						<?php foreach ( $updates as $update ) : ?>
+							<div class="topic-updates__item">
+								<small><?php echo esc_html( $update['source'] ); ?> · <time datetime="<?php echo esc_attr( wp_date( 'c', $update['time'] ) ); ?>"><?php echo esc_html( wp_date( 'M j, Y', $update['time'] ) ); ?></time></small>
+								<a href="<?php echo esc_url( $update['url'] ); ?>" rel="noopener"><?php echo esc_html( $update['title'] ); ?> <span aria-hidden="true">↗</span></a>
+								<?php if ( $update['guide'] ) : ?>
+									<details>
+										<summary><?php echo esc_html( 'How to update · ' . $update['guide']['label'] ); ?></summary>
+										<ol>
+											<?php foreach ( $update['guide']['steps'] as $step ) : ?>
+												<li><?php echo esc_html( $step ); ?></li>
+											<?php endforeach; ?>
+										</ol>
+										<a href="<?php echo esc_url( $update['guide']['url'] ); ?>" rel="noopener"><?php esc_html_e( 'Official update instructions', 'infosecnexus' ); ?></a>
+									</details>
+								<?php endif; ?>
+							</div>
+						<?php endforeach; ?>
+					</section>
+				<?php endif; ?>
+			<?php endif; ?>
 			<?php if ( have_posts() || $pin_rolling ) : ?>
 				<header class="listing-header"><h2><?php esc_html_e( 'Latest briefings', 'infosecnexus' ); ?></h2></header>
 				<div class="post-grid post-grid--archive">

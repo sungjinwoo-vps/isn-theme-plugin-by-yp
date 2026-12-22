@@ -997,7 +997,10 @@ final class Demo_Content {
 			}
 
 			$post_slug  = ! empty( $post['dated_slug'] ) ? $date_slug . '-' . $post['slug'] : (string) $post['slug'];
-			$existing   = get_page_by_path( $post_slug, OBJECT, 'post' );
+			$existing = self::existing_story( $post, $post_slug );
+			if ( $existing instanceof \WP_Post ) {
+				$post_slug = $existing->post_name;
+			}
 			if ( $existing instanceof \WP_Post && ! Newsroom_Editorial::can_update( $existing ) ) {
 				continue;
 			}
@@ -1093,6 +1096,27 @@ final class Demo_Content {
 		if ( $changed > 0 || $force ) {
 			self::purge_public_cache( $changed_ids );
 		}
+	}
+
+	/** Preserve an existing story's permalink even when its source headline changes. */
+	private static function existing_story( array $story, string $slug ): ?\WP_Post {
+		if ( 'breaking' === ( $story['kind'] ?? '' ) && ! empty( $story['story_key'] ) ) {
+			$matches = get_posts(
+				array(
+					'post_type'      => 'post',
+					'post_status'    => array( 'publish', 'draft', 'private', 'pending', 'future', 'trash' ),
+					'meta_key'       => '_infosecnexus_story_key',
+					'meta_value'     => $story['story_key'],
+					'posts_per_page' => 1,
+					'orderby'        => 'ID',
+					'order'          => 'DESC',
+				)
+			);
+			if ( ! empty( $matches ) ) {
+				return $matches[0];
+			}
+		}
+		return get_page_by_path( $slug, OBJECT, 'post' );
 	}
 
 	/**

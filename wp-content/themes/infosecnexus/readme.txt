@@ -3,7 +3,7 @@ Contributors: infosecnexus
 Requires at least: 6.5
 Tested up to: 7.0
 Requires PHP: 8.1
-Stable tag: 0.3.16
+Stable tag: 0.3.17
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -25,6 +25,11 @@ InfoSecNexus WordPress Theme, Copyright 2026 InfoSecNexus.
 InfoSecNexus is distributed under the terms of the GNU GPL.
 
 == Changelog ==
+
+= 0.3.17 =
+* Adds dated official updates to category archives and source-specific update instructions to the Live Brief and matching articles.
+* Includes AWS, Chrome, Microsoft and Google Threat Intelligence feeds. Filters expired notices, grouped catalog headlines and promotional stories.
+* Keeps existing article URLs when a publisher revises a headline and separates reported affected ranges from confirmed fixed releases.
 
 = 0.3.16 =
 * Refreshes the local CloudPanel page cache after scheduled and manual publishing, including the Live Brief, homepage, blog and archives behind a CDN.

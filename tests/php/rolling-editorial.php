@@ -56,6 +56,7 @@ check(str_contains($body,'Detailed remediation guides'),'Explicitly selected cur
 $publication_meta[500]['_infosecnexus_retirement_state']='staged';
 check(array()===call_private('brief_remediation_guides'),'Retired articles must not appear as remediation guides.');
 $publication_posts=array();
+$kev['published']=gmdate('c',time()-3600);
 $d1=array('items'=>array($kev),'checked_at'=>'2026-11-17 12:00:00','source_status'=>array('a'=>array('ok'=>true,'stale'=>false)));
 $d2=$d1;$d2['checked_at']='2026-11-17 12:15:00';
 $a=Live_Intelligence::daily_posts('November 17, 2026',$d1)[0];$b=Live_Intelligence::daily_posts('November 17, 2026',$d2)[0];

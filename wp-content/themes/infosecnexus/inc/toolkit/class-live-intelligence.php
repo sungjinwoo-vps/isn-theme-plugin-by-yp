@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace InfoSecNexus\Theme\Toolkit;
 
 require_once __DIR__ . '/class-reviewed-vendor-evidence.php';
+require_once __DIR__ . '/class-patch-guide.php';
 
 /**
  * Collect structured security data from authoritative public sources.
@@ -19,6 +20,7 @@ final class Live_Intelligence {
 	private const LAST_GOOD_OPTION = 'infosecnexus_live_intelligence_last_good';
 	private const STATUS_OPTION = 'infosecnexus_live_intelligence_status';
 	private const SOURCE_HEALTH_OPTION = 'infosecnexus_live_source_health';
+	private const TOPIC_OPTION = 'infosecnexus_topic_updates';
 	private const SOURCE_CACHE_PREFIX = 'infosecnexus_live_source_';
 	private const SOURCE_LAST_GOOD_PREFIX = 'infosecnexus_live_source_last_good_';
 	private const SOURCE_ALERT_PREFIX = 'infosecnexus_live_source_alert_';
@@ -82,7 +84,9 @@ final class Live_Intelligence {
 
 		update_option( self::SOURCE_HEALTH_OPTION, $health, false );
 
-		$items = self::normalize_items( $items );
+		// A missed feed can retain its last good copy for recovery, but it cannot
+		// supply new claims or reference counts to another current source.
+		$items = self::normalize_items( self::current_items( $items, $statuses ) );
 		if ( empty( $items ) ) {
 			$last_good = get_option( self::LAST_GOOD_OPTION, array() );
 			if ( is_array( $last_good ) && ! empty( $last_good['items'] ) ) {
@@ -107,7 +111,7 @@ final class Live_Intelligence {
 
 		$data = array(
 			'checked_at'     => gmdate( 'Y-m-d H:i:s' ),
-			'items'          => array_slice( $items, 0, self::MAX_ITEMS ),
+			'items'          => self::source_pool( $items ),
 			'source_status'  => $statuses,
 			'stale'          => ! $all_fresh,
 			'refresh_failed' => false,
@@ -139,6 +143,7 @@ final class Live_Intelligence {
 		);
 
 		set_transient( self::CACHE_KEY, $data, self::CACHE_TTL );
+		self::save_topic_updates( $items );
 		update_option( self::LAST_GOOD_OPTION, $data, false );
 		self::save_status( $data );
 
@@ -194,6 +199,22 @@ final class Live_Intelligence {
 			'github_security' => array(
 				'label' => 'GitHub Security Blog', 'ttl' => $general, 'critical' => false,
 				'callback' => static fn() => self::collect_feed( 'github_security', 'GitHub Security Blog', 'https://github.blog/security/feed/', 12 ),
+			),
+			'aws_security' => array(
+				'label' => 'AWS Security Bulletins', 'ttl' => $general, 'critical' => false,
+				'callback' => static fn() => self::collect_feed( 'aws_security', 'AWS Security Bulletins', 'https://aws.amazon.com/security/security-bulletins/rss/feed/', 12 ),
+			),
+			'chrome_security' => array(
+				'label' => 'Chrome Releases', 'ttl' => $general, 'critical' => false,
+				'callback' => static fn() => self::collect_feed( 'chrome_security', 'Chrome Releases', 'https://chromereleases.googleblog.com/feeds/posts/default?alt=rss', 12, '/\bsecurity (?:fix|update|issue)|\bCVE-\d{4}-/i' ),
+			),
+			'msrc' => array(
+				'label' => 'Microsoft Security Update Guide', 'ttl' => $general, 'critical' => false,
+				'callback' => static fn() => self::collect_feed( 'msrc', 'Microsoft Security Update Guide', 'https://api.msrc.microsoft.com/update-guide/rss', 16 ),
+			),
+			'google_threat_intelligence' => array(
+				'label' => 'Google Threat Intelligence', 'ttl' => $general, 'critical' => false,
+				'callback' => static fn() => self::collect_feed( 'google_threat_intelligence', 'Google Threat Intelligence', 'https://cloudblog.withgoogle.com/topics/threat-intelligence/rss/', 8 ),
 			),
 			'microsoft_security' => array(
 				'label' => 'Microsoft Security Blog', 'ttl' => $general, 'critical' => false,
@@ -356,7 +377,7 @@ final class Live_Intelligence {
 		return array(
 			'content'     => '' !== self::extract_primary_cve( $item ) ? self::render_breaking_article( $date, $item ) : self::render_news_article( $item ),
 			'sources'     => self::source_pairs( array( $item ) ),
-			'fingerprint' => hash( 'sha256', self::CONTENT_SCHEMA_VERSION . '|breaking|' . self::story_key( $item ) . '|' . self::items_fingerprint( array( $item ) ) ),
+			'fingerprint' => hash( 'sha256', self::CONTENT_SCHEMA_VERSION . '|breaking-2|' . self::story_key( $item ) . '|' . self::items_fingerprint( array( $item ) ) ),
 			'item'        => $item,
 		);
 	}
@@ -551,32 +572,26 @@ final class Live_Intelligence {
 	 */
 	public static function daily_posts( string $date, array $data ): array {
 		$items = is_array( $data['items'] ?? null ) ? $data['items'] : array();
-		if ( empty( $items ) ) {
+		if ( empty( $items ) || ! empty( $data['refresh_failed'] ) ) {
 			return array();
 		}
-
-		$selected   = self::select_rolling_items( $items );
-		// Limit enrichment to the visible lead records, never every item on each cron.
-		foreach ( array_slice( array_keys( $selected ), 0, 10 ) as $selected_index ) {
+		$items = self::current_items( $items, (array) ( $data['source_status'] ?? array() ) );
+		$selected = self::select_rolling_items( $items );
+		if ( ! $selected ) {
+			return array();
+		}
+		// Only enrich the short list shown to readers.
+		foreach ( array_keys( $selected ) as $selected_index ) {
 			$selected[ $selected_index ] = self::enrich_cve_item( $selected[ $selected_index ] );
 		}
 		$item_ids   = array_values( array_filter( array_map( static fn( array $item ): string => (string) ( $item['id'] ?? '' ), $selected ) ) );
-		$lead_titles = array_values( array_filter( array_map( static fn( array $item ): string => (string) ( $item['title'] ?? '' ), array_slice( $selected, 0, 2 ) ) ) );
-		$excerpt = wp_trim_words(
-			sprintf(
-				'Current cybersecurity intelligence for %1$s, led by %2$s. Verified source links, affected products, exploitation signals, and practical response priorities are included.',
-				$date,
-				implode( ' and ', $lead_titles )
-			),
-			42,
-			'.'
-		);
+		$excerpt = self::brief_lead( $selected );
 		$source_state = array();
 		foreach ( (array) ( $data['source_status'] ?? array() ) as $key => $status ) {
 			$source_state[ $key ] = array( ! empty( $status['ok'] ), ! empty( $status['stale'] ) );
 		}
 		ksort( $source_state );
-		$fingerprint = hash( 'sha256', self::CONTENT_SCHEMA_VERSION . '|rolling-3|' . $date . '|' . self::items_fingerprint( $selected ) . '|' . (string) wp_json_encode( $source_state ) . '|' . (string) wp_json_encode( self::brief_remediation_guides() ) );
+		$fingerprint = hash( 'sha256', self::CONTENT_SCHEMA_VERSION . '|rolling-4|' . $date . '|' . self::items_fingerprint( $selected ) . '|' . (string) wp_json_encode( $source_state ) . '|' . (string) wp_json_encode( self::brief_remediation_guides() ) );
 		$posts = array(
 			array(
 				'kind'        => 'rolling',
@@ -596,118 +611,181 @@ final class Live_Intelligence {
 			),
 		);
 
-		$breaking_count = 0;
+		$stories = array();
 		foreach ( $items as $item ) {
-			if ( $breaking_count >= 2 || ! self::is_breaking_item( $item ) ) {
+			if ( count( $stories ) >= 2 || ! self::is_breaking_item( $item ) ) {
 				continue;
 			}
 			$story_key = self::story_key( $item );
 			$title     = (string) ( $item['title'] ?? '' );
 			$summary   = self::clean_text( (string) ( $item['description'] ?? '' ), 42 );
-			if ( '' === $story_key || '' === $title || '' === $summary ) {
+			if ( '' === $story_key || isset( $stories[ $story_key ] ) || '' === $title || '' === $summary ) {
 				continue;
 			}
+			$stories[ $story_key ] = true;
 			$item = self::enrich_cve_item( $item );
+			$slug_title = trim( (string) preg_replace( '/\b' . preg_quote( $story_key, '/' ) . '\b\s*:?/i', '', $title ) );
 
 			$posts[] = array(
 				'kind'        => 'breaking',
 				'story_key'   => $story_key,
 				'title'       => $title,
-				'slug'        => sanitize_title( $story_key . '-' . wp_trim_words( $title, 7, '' ) ),
+				'slug'        => sanitize_title( $story_key . '-' . wp_trim_words( $slug_title, 7, '' ) ),
 				'dated_slug'  => false,
 				'categories'  => array_values( array_unique( (array) ( $item['categories'] ?? array( 'cybersecurity' ) ) ) ),
 				'excerpt'     => $summary,
 				'content'     => '' !== self::extract_primary_cve( $item ) ? self::render_breaking_article( $date, $item ) : self::render_news_article( $item ),
 				'sources'     => self::source_pairs( array( $item ) ),
-				'fingerprint' => hash( 'sha256', self::CONTENT_SCHEMA_VERSION . '|breaking|' . $story_key . '|' . self::items_fingerprint( array( $item ) ) ),
+				'fingerprint' => hash( 'sha256', self::CONTENT_SCHEMA_VERSION . '|breaking-2|' . $story_key . '|' . self::items_fingerprint( array( $item ) ) ),
 				'source_ids'  => array( (string) ( $item['id'] ?? $story_key ) ),
 				'severity'    => (string) ( $item['severity'] ?? 'Known Exploited' ),
 				'score'       => $item['score'] ?? null,
 				'evidence'    => array( $item ),
 			);
-			++$breaking_count;
 		}
 
 		return $posts;
 	}
 
-	/**
-	 * Keep urgent records first while guaranteeing useful direct-vendor coverage.
-	 *
-	 * @param array<int,array<string,mixed>> $items Priority-sorted normalized items.
-	 * @return array<int,array<string,mixed>>
-	 */
-	private static function select_rolling_items( array $items ): array {
-		$selected = array();
-		$topics   = array();
-		$add_item = static function ( array $item ) use ( &$selected, &$topics ): void {
-			$key = self::item_identity_key( $item );
-			if ( '' === $key || isset( $selected[ $key ] ) ) {
-				return;
+	/** Exclude failed, undated, future and unrelated material before ranking. */
+	private static function current_items( array $items, array $statuses ): array {
+		$now = time();
+		return array_values( array_filter( $items, static function ( array $item ) use ( $statuses, $now ): bool {
+			$key = $item['source_key'] ?? '';
+			$status = $statuses[ $key ] ?? array();
+			$time = strtotime( (string) ( $item['published'] ?? '' ) );
+			if ( ! empty( $status['stale'] ) || ! ( $status['ok'] ?? true ) || false === $time || $time > $now
+				|| $time < $now - self::LOOKBACK_DAYS * DAY_IN_SECONDS || self::is_catalog_roundup( $item ) ) {
+				return false;
 			}
-
-			$topic = self::item_topic_key( $item );
-			if ( '' !== $topic && isset( $topics[ $topic ] ) ) {
-				$existing_key  = $topics[ $topic ];
-				$existing      = $selected[ $existing_key ];
-				$related_cves  = (array) ( $existing['related_cves'] ?? array() );
-				$related_cves  = array_merge( $related_cves, array( (string) ( $existing['cve'] ?? '' ), (string) ( $item['cve'] ?? '' ) ) );
-				$references    = array_merge( self::item_references( $existing ), self::item_references( $item ) );
-				$reference_map = array();
-				foreach ( $references as $reference ) {
-					$url = (string) ( $reference['url'] ?? '' );
-					if ( '' !== $url ) {
-						$reference_map[ $url ] = $reference;
-					}
-				}
-				$existing['references']   = array_values( $reference_map );
-				$existing['related_cves'] = array_values( array_unique( array_filter( array_map( 'strtoupper', $related_cves ) ) ) );
-				$selected[ $existing_key ] = $existing;
-				return;
+			$title = (string) ( $item['title'] ?? '' );
+			if ( 'chrome_security' === $key && ! preg_match( '/\bstable channel\b/i', $title ) ) {
+				return false;
 			}
-
-			$selected[ $key ] = $item;
-			if ( '' !== $topic ) {
-				$topics[ $topic ] = $key;
+			if ( 'google_threat_intelligence' === $key ) {
+				return 'cloud.google.com' === wp_parse_url( $item['url'], PHP_URL_HOST );
 			}
-		};
+			if ( self::is_report( $item ) && ( preg_match( '/\b(webinar|sponsored|register now|join us|awards?|customer story|announcing|introducing|meet our)\b/i', $title )
+				|| preg_match( '~/customer-stories/|/customers/|/events/~i', (string) ( $item['url'] ?? '' ) ) ) ) {
+				return false;
+			}
+			return ! self::is_report( $item ) || (bool) preg_match( '/\b(security|cyber\w*|attacks?|malware|ransomware|breach\w*|phishing|threats?|vulnerabilit\w*|exploits?|defen[cs]e\w*|passwords?|authentication|incidents?|code scanning|CodeQL)\b/i', $title );
+		} ) );
+	}
 
-		foreach ( array_slice( $items, 0, 10 ) as $item ) {
-			$add_item( $item );
+	/** Reserve room for smaller feeds before applying the overall storage limit. */
+	private static function source_pool( array $items ): array {
+		if ( count( $items ) <= self::MAX_ITEMS ) {
+			return $items;
 		}
-
-		$pinned_sources = array(
-			'sonicwall_psirt',
-			'paloalto_psirt',
-			'cisco_psirt',
-			'wordpress_security',
-			'ubuntu',
-			'microsoft_security',
-			'github_security',
-			'openai',
-		);
-		foreach ( $pinned_sources as $source_key ) {
-			foreach ( $items as $item ) {
-				if ( (string) ( $item['source_key'] ?? '' ) === $source_key ) {
-					$add_item( $item );
-					break;
-				}
+		$counts = $keep = array();
+		foreach ( $items as $index => $item ) {
+			$key = (string) ( $item['source_key'] ?? '' );
+			$counts[ $key ] = ( $counts[ $key ] ?? 0 ) + 1;
+			if ( $counts[ $key ] <= 3 ) {
+				$keep[ $index ] = $item;
 			}
-			if ( count( $selected ) >= 16 ) {
+		}
+		foreach ( $items as $index => $item ) {
+			if ( count( $keep ) >= self::MAX_ITEMS ) {
 				break;
 			}
+			$keep[ $index ] = $item;
 		}
+		ksort( $keep );
+		return array_slice( array_values( $keep ), 0, self::MAX_ITEMS );
+	}
 
+	/** The catalog already supplies the individual records behind these roundup headlines. */
+	private static function is_catalog_roundup( array $item ): bool {
+		return 'cisa_advisory' === ( $item['source_key'] ?? '' )
+			&& 1 === preg_match( '/\bCISA adds?\b.*\bknown exploited vulnerabilit(?:y|ies)\b/i', (string) ( $item['title'] ?? '' ) );
+	}
+
+	/** Distinguish security reporting from product advisories and generic release notes. */
+	private static function is_report( array $item ): bool {
+		return in_array( $item['source_key'] ?? '', array( 'github_security', 'microsoft_security', 'openai', 'google_threat_intelligence' ), true );
+	}
+
+	/** A report can cover several products. Its first mentioned CVE is not its identity. */
+	private static function is_grouped( array $item ): bool {
+		if ( self::is_report( $item ) ) {
+			return true;
+		}
+		if ( ! in_array( $item['source_key'] ?? '', array( 'cisa_advisory', 'ubuntu', 'cisco_psirt', 'wordpress_security', 'paloalto_psirt', 'sonicwall_psirt', 'aws_security', 'chrome_security', 'msrc' ), true ) ) {
+			return false;
+		}
+		$text = implode( ' ', array( $item['title'] ?? '', $item['description'] ?? '', $item['technical_description'] ?? '' ) );
+		preg_match_all( '/\bCVE-\d{4}-\d{4,}\b/i', strtoupper( $text ), $ids );
+		return count( array_unique( $ids[0] ) ) > 1;
+	}
+
+	/** Strip feed boilerplate and Markdown formatting before escaping the visible summary. */
+	private static function reader_summary( string $text ): string {
+		$text = (string) preg_replace( '/\s+The post .+?(?: appeared first on |&hellip;|…).*$/iu', '', $text );
+		$text = (string) preg_replace( '/^\s*(?:#{1,6}\s*)?(?:\*{2})?(?:summary|overview|description)(?:\*{2})?[\s:]+/iu', '', $text );
+		$text = (string) preg_replace( '~\[([^\]]+)\]\(https?://[^)]+\)~i', '$1', $text );
+		$text = (string) preg_replace( '/\s+#{1,6}\s+.*$/u', '', $text );
+		$text = str_replace( array( '**', chr( 96 ) ), '', $text );
+		return str_replace( '&hellip;', '…', self::clean_text( $text, 70 ) );
+	}
+
+	/** Give the reader a dated, attributed headline before the technical details. */
+	private static function brief_lead( array $items ): string {
+		$lead = $items[0];
 		foreach ( $items as $item ) {
-			if ( count( $selected ) >= 16 ) {
+			if ( self::is_report( $item ) ) {
+				$lead = $item;
 				break;
 			}
-			$add_item( $item );
 		}
+		$time = strtotime( (string) ( $lead['published'] ?? '' ) );
+		$date = false !== $time ? ' · ' . wp_date( 'M j', $time ) : '';
+		return trim( (string) ( $lead['source'] ?? '' ) . $date . ' — ' . (string) $lead['title'] );
+	}
 
-		$selected = array_slice( array_values( $selected ), 0, 16 );
-		usort( $selected, static fn( array $left, array $right ): int => (int) ! empty( $right['active_exploitation'] ) <=> (int) ! empty( $left['active_exploitation'] ) );
-		return $selected;
+	/** Select a short, varied reading list and retain distinct CVEs as separate evidence. */
+	private static function select_rolling_items( array $items ): array {
+		$reports = $urgent = $patches = $advisories = $database = array();
+		foreach ( $items as $item ) {
+			if ( empty( $item['url'] ) || empty( $item['title'] ) || empty( $item['description'] ) ) {
+				continue;
+			}
+			if ( self::is_report( $item ) ) {
+				$reports[] = $item;
+			} elseif ( ! empty( $item['active_exploitation'] ) ) {
+				$urgent[] = $item;
+			} elseif ( Patch_Guide::for_item( $item ) ) {
+				$patches[] = $item;
+			} elseif ( 'nvd' === ( $item['source_key'] ?? '' ) ) {
+				$database[] = $item;
+			} else {
+				$advisories[] = $item;
+			}
+		}
+		$recent = static fn( array $a, array $b ): int => strtotime( (string) $b['published'] ) <=> strtotime( (string) $a['published'] );
+		usort( $reports, $recent );
+		usort( $urgent, $recent );
+		usort( $patches, $recent );
+		usort( $advisories, $recent );
+		$selected = $sources = $topics = array();
+		foreach ( array_merge( array_slice( $urgent, 0, 3 ), $reports, $patches, $advisories, $database ) as $item ) {
+			$source = (string) ( $item['source_key'] ?? '' );
+			$limit  = self::is_report( $item ) || Patch_Guide::for_item( $item ) ? 1 : 2;
+			$key    = self::item_identity_key( $item );
+			$topic  = self::item_topic_key( $item );
+			if ( '' === $key || isset( $selected[ $key ] ) || ( $sources[ $source ] ?? 0 ) >= $limit
+				|| ( '' !== $topic && isset( $topics[ $topic ] ) ) ) {
+				continue;
+			}
+			$selected[ $key ] = $item;
+			$sources[ $source ] = ( $sources[ $source ] ?? 0 ) + 1;
+			$topics[ $topic ] = true;
+			if ( count( $selected ) >= 8 ) {
+				break;
+			}
+		}
+		return array_values( $selected );
 	}
 
 	/**
@@ -718,51 +796,63 @@ final class Live_Intelligence {
 	 * @param array<string,mixed>            $data Collection metadata.
 	 */
 	private static function render_rolling_article( string $date, array $items, array $data ): string {
-		$counts  = self::summary_counts( $items );
 		$sources = self::source_pairs( $items );
 		$checked = strtotime( (string) ( $data['checked_at'] ?? '' ) );
 		$as_of   = false !== $checked ? wp_date( 'F j, Y g:i a T', $checked ) : $date;
-
-		$content  = '<p class="isnx-live-deck">Known-exploited vulnerabilities first, followed by newly disclosed records and vendor advisories for security operations teams.</p>';
-		$content .= '<p><strong>Source snapshot: ' . esc_html( $as_of ) . '.</strong> This briefing covers ' . esc_html( (string) count( $items ) ) . ' developments. ' . esc_html( (string) $counts['kev'] ) . ' have reported exploitation; ' . esc_html( (string) $counts['critical'] ) . ' have Critical and ' . esc_html( (string) $counts['high'] ) . ' have High assessments. Exploitation and severity are separate, overlapping measures. Match each item to the products and versions you actually run.</p>';
-		$content .= '<!--more-->';
-		$content .= '<h2>Priority scan</h2><table><thead><tr><th scope="col">Issue or product</th><th scope="col">Assessment</th><th scope="col">Next decision</th></tr></thead><tbody>';
+		$content = '<p class="isnx-live-deck">' . esc_html( self::brief_lead( $items ) ) . '</p>';
+		$urgent = array();
+		foreach ( $items as $item ) {
+			if ( ! empty( $item['active_exploitation'] ) && ! empty( $item['product'] ) ) {
+				$urgent[] = self::affected_subject( $item, '' );
+			}
+		}
+		if ( $urgent ) {
+			$content .= '<p><strong>Reported exploitation:</strong> ' . esc_html( implode( ', ', array_unique( $urgent ) ) ) . '.</p>';
+		}
+		$content .= '<p><strong>Source snapshot: ' . esc_html( $as_of ) . '.</strong></p><!--more-->';
+		$content .= '<h2>Priority scan</h2><table><thead><tr><th scope="col">Story</th><th scope="col">Source date</th><th scope="col">Status</th></tr></thead><tbody>';
 		foreach ( $items as $index => $item ) {
 			$rating = self::brief_item_rating( $item );
-			$label = ! empty( $item['active_exploitation'] ) ? 'Known exploited' . ( '' !== $rating ? '; ' . $rating : '' ) : ( '' !== $rating ? $rating : 'Not rated in this source' );
-			$action = '' !== trim( (string) ( $item['action'] ?? '' ) ) ? self::clean_text( (string) $item['action'], 30 ) : 'Confirm the product, affected branch and vendor remediation.';
-			$content .= '<tr><td><a href="#brief-item-' . (int) $index . '">' . esc_html( self::clean_text( (string) $item['title'], 20 ) ) . '</a></td><td>' . esc_html( $label ) . '</td><td>' . esc_html( $action ) . '</td></tr>';
+			$label  = self::is_report( $item ) ? 'Publisher report' : ( '' !== $rating ? $rating : 'Advisory' );
+			if ( ! empty( $item['active_exploitation'] ) ) {
+				$label = 'Known exploited' . ( '' !== $rating ? ' · ' . $rating : '' );
+			}
+			$published = strtotime( (string) ( $item['published'] ?? '' ) );
+			$day = false === $published ? 'Undated' : wp_date( 'M j, Y', $published );
+			$content .= '<tr><td><a href="#brief-item-' . (int) $index . '">' . esc_html( self::clean_text( (string) $item['title'], 16 ) ) . '</a></td><td>' . esc_html( $day ) . '</td><td>' . esc_html( $label ) . '</td></tr>';
 		}
 		$content .= '</tbody></table>';
 		$section = '';
+		$guides_shown = array();
 		foreach ( $items as $index => $item ) {
-			$next_section = ! empty( $item['active_exploitation'] ) ? 'Known-exploited priorities' : 'Other vulnerabilities and vendor advisories';
+			$next_section = self::is_report( $item ) ? 'Security news' : ( ! empty( $item['active_exploitation'] ) ? 'Known-exploited priorities' : 'Product advisories' );
 			if ( $section !== $next_section ) {
 				$content .= '<h2>' . esc_html( $next_section ) . '</h2>';
 				$section = $next_section;
 			}
 			$content .= '<h3 id="brief-item-' . (int) $index . '">' . esc_html( (string) $item['title'] ) . '</h3>';
-			$summary = (string) ( $item['description'] ?? '' );
-			$technical_summary = false;
-			if ( '' === trim( $summary ) ) {
-				$summary = (string) ( $item['technical_description'] ?? '' );
-				$technical_summary = true;
-			}
-			if ( '' !== trim( $summary ) ) {
-				$content .= '<p>' . esc_html( self::clean_text( $summary, 70 ) );
-				if ( $technical_summary && ! empty( $item['technical_url'] ) ) {
-					$content .= ' ' . self::source_link( (string) $item['technical_url'], (string) ( $item['technical_source'] ?? 'Technical record' ) );
-				}
-				$content .= '</p>';
+			$summary = self::reader_summary( (string) ( $item['description'] ?? '' ) );
+			if ( '' !== $summary && $summary !== $item['title'] ) {
+				$content .= '<p>' . esc_html( $summary ) . '</p>';
 			}
 			$content .= '<p>' . self::source_link( (string) $item['url'], (string) ( $item['source'] ?? 'Official source' ) );
+			if ( ! empty( $item['kev_added'] ) && ! empty( $item['kev_url'] ) && $item['kev_url'] !== $item['url'] ) {
+				$content .= ' · ' . self::source_link( (string) $item['kev_url'], 'CISA listing on ' . $item['kev_added'] );
+			}
 			if ( '' !== trim( (string) ( $item['due_date'] ?? '' ) ) ) {
-				$content .= ' CISA due date: ' . esc_html( (string) $item['due_date'] ) . ' for covered US federal civilian agencies.';
+				$content .= ' · Deadline for covered US federal civilian agencies: ' . esc_html( (string) $item['due_date'] );
 			}
 			$content .= '</p>';
+			$guide = Patch_Guide::for_item( $item );
+			if ( $guide && ! isset( $guides_shown[ $guide['label'] ] ) ) {
+				$content .= Patch_Guide::render( $item );
+				$guides_shown[ $guide['label'] ] = true;
+			} elseif ( ! empty( $item['kev_added'] ) ) {
+				$content .= self::render_kev_scope( $item );
+			}
 			$article_url = self::brief_article_url( $item );
 			if ( '' !== $article_url ) {
-				$content .= '<p>Continue with <a href="' . esc_url( $article_url ) . '">' . esc_html( (string) ( $item['cve'] ?? 'the detailed briefing' ) ) . ' exposure and remediation guidance</a> for version-specific checks.</p>';
+				$content .= '<p><a href="' . esc_url( $article_url ) . '">' . esc_html( (string) $item['cve'] ) . ' affected versions and remediation</a></p>';
 			}
 		}
 		$content .= '<h2>Source availability</h2>';
@@ -771,9 +861,9 @@ final class Live_Intelligence {
 		if ( empty( $statuses ) ) {
 			$content .= '<p>Source availability details were not recorded for this snapshot.</p>';
 		} elseif ( empty( $unavailable ) ) {
-			$content .= '<p>All reported source checks succeeded for this snapshot. Advisory revisions and deployed configurations still require product-specific verification.</p>';
+			$content .= '<p>All monitored feeds responded at the last check.</p>';
 		} else {
-			$content .= '<p>Some source lookups were unavailable. Saved entries may be older than this snapshot:</p><ul>';
+			$content .= '<p>Feeds unavailable at the last check</p><ul>';
 			foreach ( $unavailable as $status ) {
 				$content .= '<li>' . esc_html( (string) ( $status['label'] ?? 'Source' ) ) . ': last successful check ' . esc_html( (string) ( $status['last_success'] ?? 'not recorded' ) ) . ' UTC.</li>';
 			}
@@ -788,12 +878,6 @@ final class Live_Intelligence {
 			$content .= '</ul>';
 		}
 
-		$content .= '<h2>Priority actions for today</h2><ol>';
-		$content .= '<li><strong>Confirm exposure:</strong> match CVEs and vendor advisories to exact products, versions, internet reachability, and business-critical roles.</li>';
-		$content .= '<li><strong>Move exploited items first:</strong> patch, isolate, or disable affected paths for confirmed known-exploited technology before routine CVSS-only work.</li>';
-		$content .= '<li><strong>Preserve evidence:</strong> review authentication, process, endpoint, network, and management-plane telemetry before rebooting or replacing an affected system.</li>';
-		$content .= '<li><strong>Validate remediation:</strong> prove that the fixed version is running, required restarts are complete, controls still report healthy, and exceptions have owners and deadlines.</li>';
-		$content .= '</ol>';
 
 		$content .= self::render_references( $sources );
 		return $content;
@@ -823,7 +907,8 @@ final class Live_Intelligence {
 			$urls[ $cve ] = '';
 			$posts = get_posts( array( 'post_type' => 'post', 'post_status' => 'publish', 's' => $cve, 'posts_per_page' => 10, 'has_password' => false, 'no_found_rows' => true ) );
 			foreach ( $posts as $post ) {
-				if ( preg_match( '/\b' . preg_quote( $cve, '/' ) . '\b/i', $post->post_title ) && '' === (string) get_post_meta( $post->ID, '_infosecnexus_retirement_state', true )
+				if ( ! self::is_catalog_roundup( array( 'source_key' => 'cisa_advisory', 'title' => $post->post_title ) )
+					&& preg_match( '/\b' . preg_quote( $cve, '/' ) . '\b/i', $post->post_title ) && '' === (string) get_post_meta( $post->ID, '_infosecnexus_retirement_state', true )
 					&& (int) get_post_meta( $post->ID, '_infosecnexus_newsroom_superseded_by', true ) <= 0 && 'rolling' !== (string) get_post_meta( $post->ID, '_infosecnexus_newsroom_kind', true ) ) {
 					$urls[ $cve ] = get_permalink( $post );
 					break;
@@ -831,6 +916,28 @@ final class Live_Intelligence {
 			}
 		}
 		return $urls[ $cve ];
+	}
+
+	/** Surface the issuing authority's scope without turning a boundary into a patch. */
+	private static function render_kev_scope( array $item ): string {
+		$html = '';
+		$ranges = array_filter( (array) ( $item['affected_versions'] ?? array() ), static fn( $row ) =>
+			'affected' === ( $row['status'] ?? '' ) && str_starts_with( $row['source'] ?? '', 'CVE CNA:' )
+			&& ! empty( $row['product'] ) && ! empty( $row['affected'] ) && ! empty( $row['url'] )
+		);
+		if ( 1 === count( $ranges ) ) {
+			$row = reset( $ranges );
+			$html .= '<p><strong>Check your version</strong> · ' . esc_html( $row['product'] . ' — ' . $row['affected'] ) . ' · ' . self::source_link( $row['url'], $row['source'] ) . '</p>';
+		}
+		foreach ( (array) ( $item['references'] ?? array() ) as $reference ) {
+			$url = (string) ( $reference['url'] ?? '' );
+			if ( 'CISA-linked vendor guidance' === ( $reference['source'] ?? '' ) && str_starts_with( $url, 'https://' )
+				&& ! preg_match( '/(^|\.)cisa\.gov$/i', (string) wp_parse_url( $url, PHP_URL_HOST ) ) ) {
+				$html .= '<p>' . self::source_link( $url, 'Remediation guidance linked by CISA' ) . '</p>';
+				break;
+			}
+		}
+		return $html;
 	}
 
 	/** Return only explicitly selected current remediation articles. */
@@ -856,13 +963,15 @@ final class Live_Intelligence {
 	 */
 	private static function render_breaking_article( string $date, array $item ): string {
 		$subject = self::affected_subject( $item, 'the affected technology' );
-		$label   = self::category_label_for_item( (array) ( $item['categories'] ?? array() ) );
-		$insight = self::item_insight( $item, $label, 0 );
 		$actions = self::operational_actions( $item );
 		$checks  = self::validation_checks( $item );
 		$exploited = ! empty( $item['active_exploitation'] );
-		$content = '<p class="isnx-live-deck">' . esc_html( $exploited ? 'Known exploitation makes this an urgent exposure review for teams running ' . $subject . '.' : 'A source-based exposure and remediation guide for teams running ' . $subject . '.' ) . '</p>';
-		$content .= '<p>' . esc_html( (string) ( $item['description'] ?? '' ) ) . ' ' . self::source_link( (string) ( $item['url'] ?? '' ), (string) ( $item['source'] ?? 'Source record' ) ) . '</p>';
+		$content = '<p class="isnx-live-deck">' . esc_html( self::reader_summary( (string) ( $item['description'] ?? $item['title'] ?? $subject ) ) ) . '</p>';
+		if ( $exploited && ! empty( $item['kev_added'] ) && ! empty( $item['kev_url'] ) ) {
+			$content .= '<p>On ' . esc_html( (string) $item['kev_added'] ) . ', CISA added ' . self::source_link( (string) $item['kev_url'], self::extract_primary_cve( $item ) ) . ' to its Known Exploited Vulnerabilities catalog. The listing covers ' . esc_html( $subject ) . '.</p>';
+		} else {
+			$content .= '<p>' . self::source_link( (string) ( $item['url'] ?? '' ), (string) ( $item['source'] ?? 'Source record' ) ) . '</p>';
+		}
 		$content .= '<h2>Key facts</h2>' . self::render_key_facts( $item );
 		$content .= '<!--more--><h2>Who is affected and which versions are fixed</h2>';
 		$content .= self::render_affected_versions( $item );
@@ -873,13 +982,12 @@ final class Live_Intelligence {
 			$actions = (array) $review['actions'];
 			$checks = (array) $review['validation'];
 		}
-		$content .= '<h2>How the vulnerability works</h2>';
 		$technical = (string) ( $item['technical_description'] ?? '' );
 		if ( '' !== $technical && $technical !== (string) ( $item['description'] ?? '' ) ) {
+			$content .= '<h2>How the vulnerability works</h2>';
 			$content .= '<p>' . esc_html( $technical ) . ' ' . self::source_link( (string) ( $item['technical_url'] ?? $item['url'] ?? '' ), (string) ( $item['technical_source'] ?? $item['source'] ?? 'Technical record' ) ) . '</p>';
 		}
-		$content .= '<p>' . esc_html( $insight['why'] ) . '</p>';
-		$content .= '<h2>How to check your systems</h2><p>' . esc_html( $insight['verify'] ) . '</p>';
+		$content .= '<h2>How to check your systems</h2>';
 		$content .= self::render_inventory_checks( $item );
 		$content .= '<h2>How to fix</h2><h3>Permanent remediation</h3>';
 		if ( ! empty( $review['remediation'] ) ) {
@@ -888,11 +996,15 @@ final class Live_Intelligence {
 		if ( ! empty( $item['solutions'] ) ) {
 			$content .= '<p>' . esc_html( (string) $item['solutions'] ) . ' ' . self::source_link( (string) ( $item['technical_url'] ?? $item['url'] ?? '' ), 'CNA remediation guidance' ) . '</p>';
 		}
-		$content .= '<ol>';
-		foreach ( $actions as $action ) {
-			$content .= '<li>' . esc_html( $action ) . '</li>';
+		if ( ! $review && Patch_Guide::for_item( $item ) ) {
+			$content .= Patch_Guide::render( $item );
+		} else {
+			$content .= '<ol>';
+			foreach ( $actions as $action ) {
+				$content .= '<li>' . esc_html( $action ) . '</li>';
+			}
+			$content .= '</ol>';
 		}
-		$content .= '</ol>';
 		if ( ! empty( $item['due_date'] ) || ! empty( $item['action'] ) ) {
 			$content .= '<p><strong>Official remediation direction:</strong> ';
 			if ( ! empty( $item['due_date'] ) ) {
@@ -907,9 +1019,8 @@ final class Live_Intelligence {
 		if ( ! empty( $item['workarounds'] ) ) {
 			$content .= '<p>' . esc_html( (string) $item['workarounds'] ) . ' ' . self::source_link( (string) ( $item['technical_url'] ?? $item['url'] ?? '' ), 'Published workaround' ) . '</p>';
 		} elseif ( empty( $review['workaround'] ) ) {
-			$content .= '<p>No product-specific workaround is established by the source data available for this article. Ask the vendor for supported options. As an operational precaution, restrict access to the affected interface or isolate the component where service dependencies permit; this is not evidence that the underlying flaw is fixed.</p>';
+			$content .= '<p>No product-specific workaround is established for ' . esc_html( $subject ) . ' in the linked records.</p>';
 		}
-		$content .= '<p>Give any temporary control an owner and expiry, verify it covers every affected instance, and retain a rollback path. Remove it only after the permanent remediation is verified.</p>';
 		$content .= '<h2>Detection and post-fix validation</h2>';
 		if ( ! empty( $review ) ) {
 			$content .= '<p>Recommended post-change checks:</p>';
@@ -919,13 +1030,11 @@ final class Live_Intelligence {
 			$content .= '<li>' . esc_html( $check ) . '</li>';
 		}
 		$content .= '</ul>';
-		$content .= '<p>A clean scan or a version match alone does not rule out earlier compromise. If telemetry suggests exploitation, preserve evidence and follow the incident-response process alongside patching.</p>';
 		$content .= '<h2>Timeline and exploitation status</h2>' . self::render_source_timeline( $item );
 		if ( ! empty( $review['exploitation_note'] ) ) {
 			$content .= '<p>' . esc_html( (string) $review['exploitation_note'] ) . '</p>';
 		}
 		$content .= '<p>' . esc_html( $exploited ? 'The linked official record reports exploitation in the wild. This does not establish that any particular deployment has been compromised.' : 'The sources available for this article do not establish exploitation in the wild. A CVSS score, public proof of concept, or technical feasibility is not the same as confirmed attacks.' ) . '</p>';
-		$content .= '<p>Public proof-of-concept availability is not independently established here. Recheck the vendor and government records as evidence changes.</p>';
 		$content .= self::render_references( self::source_pairs( array( $item ) ) );
 		return $content;
 	}
@@ -937,14 +1046,10 @@ final class Live_Intelligence {
 
 	/** Apply the same evidence standard to official news without forcing CVE fields. */
 	private static function render_news_article( array $item ): string {
-		$content = '<p class="isnx-live-deck">' . esc_html( (string) ( $item['description'] ?? '' ) ) . '</p>';
-		$content .= '<h2>What happened</h2><p>' . self::source_link( (string) ( $item['url'] ?? '' ), (string) ( $item['source'] ?? 'The official source' ) ) . ' describes this development. The linked announcement defines its scope and current availability.</p>';
-		$content .= '<h2>Who should review this</h2><p>Administrators and owners of ' . esc_html( self::affected_subject( $item, 'the products or services named in the announcement' ) ) . ' should compare the announced change with their deployed features, subscriptions, and operating requirements.</p>';
-		$content .= '<h2>Technical context</h2>';
-		if ( ! empty( $item['technical_description'] ) ) {
-			$content .= '<p>' . esc_html( (string) $item['technical_description'] ) . ' ' . self::source_link( (string) ( $item['technical_url'] ?? $item['url'] ?? '' ), (string) ( $item['technical_source'] ?? $item['source'] ?? 'Technical source' ) ) . '</p>';
-		} else {
-			$content .= '<p>Assess the named product, feature, or control in the announcement against the deployed environment. The source summary alone does not establish which versions, accounts, or configurations require a change; confirm those details in the linked announcement.</p>';
+		$content = '<p class="isnx-live-deck">' . esc_html( self::reader_summary( (string) ( $item['description'] ?? '' ) ) ) . '</p>';
+		$content .= '<p>' . self::source_link( (string) ( $item['url'] ?? '' ), (string) ( $item['source'] ?? 'Official announcement' ) ) . '</p>';
+		if ( ! empty( $item['technical_description'] ) && $item['technical_description'] !== ( $item['description'] ?? '' ) ) {
+			$content .= '<h2>Technical context</h2><p>' . esc_html( self::reader_summary( $item['technical_description'] ) ) . ' ' . self::source_link( (string) ( $item['technical_url'] ?? $item['url'] ?? '' ), (string) ( $item['technical_source'] ?? $item['source'] ?? 'Technical source' ) ) . '</p>';
 		}
 		if ( ! empty( $item['affected_versions'] ) ) {
 			$content .= '<h2>Affected versions and reported fixes</h2>' . self::render_affected_versions( $item );
@@ -957,16 +1062,7 @@ final class Live_Intelligence {
 		if ( ! empty( $item['scoped_exploitation'] ) || ! empty( $item['active_exploitation'] ) ) {
 			$content .= '<h2>Reported exploitation scope</h2><p>' . esc_html( (string) ( $item['scoped_exploitation'] ?? 'The official advisory reports exploitation for the issues it identifies. Check the advisory for the specific identifiers and conditions; this statement does not apply automatically to every item in a grouped announcement.' ) ) . ' ' . self::source_link( (string) ( $item['technical_url'] ?? $item['url'] ?? '' ), 'Official evidence' ) . '</p>';
 		}
-		$content .= '<h2>Recommended next steps</h2><ol>';
-		foreach ( array(
-			'Check the announced availability, supported products, licensing, release channels, and any administrator opt-in requirements.',
-			'Identify the owner of the relevant service and review changes to permissions, data retention, integrations, and operating procedures.',
-			'If adoption is appropriate, test the documented behavior on a representative environment and record the expected result before rollout.',
-			'For configuration changes, retain the previous settings and a supported rollback path, then confirm service health and monitoring after rollout.',
-		) as $action ) {
-			$content .= '<li>' . esc_html( $action ) . '</li>';
-		}
-		$content .= '</ol><h2>Validation and follow-up</h2><p>Record the applicable scope, responsible owner, decision, and evidence. If a change is needed, test the affected behavior and service health, and revisit the original announcement for corrections or rollout updates.</p>';
+		$content .= Patch_Guide::render( $item );
 		$timeline = self::render_source_timeline( $item );
 		if ( '' !== $timeline ) {
 			$content .= '<h2>Source timeline</h2>' . $timeline;
@@ -1077,7 +1173,7 @@ final class Live_Intelligence {
 			}
 			$content .= '<tr><th scope="row">' . esc_html( (string) ( $row['product'] ?? '' ) ) . '</th><td>' . esc_html( trim( (string) ( $row['affected'] ?? '' ) . ( ! empty( $row['status'] ) ? ' [' . (string) $row['status'] . ']' : '' ) ) ) . '</td><td>' . esc_html( (string) ( $row['fixed'] ?? 'Not stated in this record' ) ) . '</td><td>' . self::source_link( (string) ( $row['url'] ?? $item['url'] ?? '' ), (string) ( $row['source'] ?? $item['source'] ?? 'Source' ) ) . '</td></tr>';
 		}
-		$content .= '</tbody></table><p>Compare the exact product, branch, package, platform, and vendor status. An upstream version boundary is not proof that a distribution backport or appliance firmware is vulnerable or fixed.</p>';
+		$content .= '</tbody></table>';
 		if ( count( $rows ) > $limit ) {
 			$content .= '<p>The table shows ' . esc_html( (string) $limit ) . ' of ' . esc_html( (string) count( $rows ) ) . ' recorded ranges; consult the linked record for the complete scope.</p>';
 		}
@@ -1100,7 +1196,7 @@ wp theme list --fields=name,status,version</code></pre><p>Run WP-CLI from the Wo
 			return '<pre><code>uname -r
 cat /etc/os-release</code></pre><p>These read-only commands report the running kernel and distribution. Compare the package build against the distribution advisory, including backports. A newly installed kernel is not active until the host boots into it. For containers and Kubernetes workloads, assess the host or node kernel; replacing a container image does not replace it.</p>';
 		}
-		return '<p>Record the running product build and enabled component from the vendor-supported inventory interface. Compare it with each affected range above, then check the documented authentication and network prerequisites. Keep the output, asset identifier, observation time, and advisory revision with the change ticket.</p>';
+		return '<p>Find the running version of ' . esc_html( self::affected_subject( $item, 'the product' ) ) . ' in the administration console or package inventory. Match the release branch, platform and enabled features against the advisory.</p>';
 	}
 
 	/** Display source event dates, never fabricate a disclosure or first-exploit date. */
@@ -1153,16 +1249,19 @@ cat /etc/os-release</code></pre><p>These read-only commands report the running k
 	 * Decide whether an item deserves its own stable breaking URL.
 	 */
 	private static function is_breaking_item( array $item ): bool {
-		if ( empty( $item['active_exploitation'] ) ) {
+		if ( empty( $item['active_exploitation'] ) || self::is_grouped( $item ) || self::is_catalog_roundup( $item ) ) {
 			return false;
 		}
 		$published = strtotime( (string) ( $item['published'] ?? '' ) );
-		if ( false === $published || $published < time() - ( 48 * HOUR_IN_SECONDS ) ) {
+		if ( false === $published || $published > time() || $published < time() - ( 48 * HOUR_IN_SECONDS ) ) {
 			return false;
 		}
-		$references = self::item_references( $item );
 		$source_key = (string) ( $item['source_key'] ?? '' );
-		return 'cisa_kev' === $source_key || count( $references ) >= 2 || in_array( $source_key, array( 'sonicwall_psirt', 'paloalto_psirt', 'cisco_psirt', 'wordpress_security' ), true );
+		// A pair of reference URLs is not evidence of exploitation.
+		return '' !== self::extract_primary_cve( $item ) && (
+			'cisa_kev' === $source_key || ( ! empty( $item['kev_added'] ) && ! empty( $item['kev_url'] ) )
+			|| in_array( $source_key, array( 'sonicwall_psirt', 'paloalto_psirt', 'cisco_psirt', 'wordpress_security', 'ubuntu', 'aws_security', 'chrome_security', 'msrc' ), true )
+		);
 	}
 
 	/**
@@ -1218,25 +1317,19 @@ cat /etc/os-release</code></pre><p>These read-only commands report the running k
 	 * @return string[]
 	 */
 	private static function operational_actions( array $item ): array {
-		$text = strtolower( implode( ' ', array( (string) ( $item['title'] ?? '' ), (string) ( $item['vendor'] ?? '' ), (string) ( $item['product'] ?? '' ) ) ) );
+		$product = self::affected_subject( $item, 'the affected component' );
+		$cve = self::extract_primary_cve( $item );
 		$actions = array(
-			'Identify exact product versions, owners, exposure paths, and business-critical dependencies.',
-			'Apply the latest vendor remediation or isolate the vulnerable path when immediate patching is not possible.',
-			'Review available telemetry for exploitation attempts before restarting, rebuilding, or rotating evidence away.',
-			'Validate the fixed version and control health, then record any exception with an owner and expiry date.',
+			'Find ' . $cve . ' in the vendor advisory for your ' . $product . ' release. If no supported fix is listed for that branch, stop here and review the published mitigations.',
+			'Back up the configuration and test recovery. Try the supported update on a non-production instance first.',
+			'Use the vendor’s update channel for the tested release. Follow its prerequisites and restart instructions before returning the instance to service.',
 		);
-		if ( 1 === preg_match( '/\b(sonicwall|cisco|palo alto|firewall|vpn|router|gateway)\b/', $text ) ) {
-			$actions[0] = 'Inventory internet-facing and management-plane appliances, including standby nodes and unsupported firmware.';
-			$actions[2] = 'Review administrator logins, configuration exports, new accounts, VPN activity, and outbound connections; rotate credentials if compromise cannot be excluded.';
-		} elseif ( 1 === preg_match( '/\b(linux|ubuntu|kernel|gnu|sudo)\b/', $text ) ) {
-			$actions[0] = 'Map the advisory to distribution package versions and confirm the kernel or library currently loaded by each workload.';
-			$actions[3] = 'Verify reboot or service-restart state, loaded modules, application health, and monitoring after remediation.';
-		} elseif ( 1 === preg_match( '/\b(wordpress|web|api|http|php|apache|nginx)\b/', $text ) ) {
-			$actions[0] = 'Confirm the vulnerable plugin, component, route, role, and authentication state on every public application instance.';
-			$actions[2] = 'Review web, WAF, authentication, process, and outbound-request logs for exploit indicators before cleanup.';
-		} elseif ( 1 === preg_match( '/\b(windows|microsoft|sharepoint|exchange|entra)\b/', $text ) ) {
-			$actions[0] = 'Map affected Windows builds and server roles, prioritizing public, identity, management, and privileged systems.';
-			$actions[3] = 'Confirm installed build numbers, required restarts, EDR health, authentication behavior, and service availability.';
+		if ( preg_match( '/\b(firewall|appliance|router|vpn|gateway)\b/i', $product ) ) {
+			$actions[1] = 'Export the configuration, confirm console access and check the supported firmware upgrade path for the exact model. For a cluster, use the documented failover sequence.';
+			$actions[2] = 'Check the firmware signature against the vendor download, apply the supported image in a maintenance window, then verify routing, policy and failover on each node.';
+		} elseif ( preg_match( '/\b(plugin|extension)\b/i', $product ) ) {
+			$actions[1] = 'Back up the application and its database. Test the supported extension release against the installed application version in staging.';
+			$actions[2] = 'Install the verified package through the application’s extension manager. Recheck the extension version and test its permissions with a non-administrator account.';
 		}
 		return $actions;
 	}
@@ -1250,9 +1343,7 @@ cat /etc/os-release</code></pre><p>These read-only commands report the running k
 		$subject = self::affected_subject( $item, 'the affected component' );
 		return array(
 			'Confirm the installed and running version of ' . $subject . ' against the current vendor advisory.',
-			'Check whether the vulnerable interface is reachable from untrusted networks or lower-privileged identities.',
-			'Look for new accounts, privilege changes, crashes, child processes, or unusual outbound traffic associated with the component.',
-			'Run a post-remediation service and security-control health check and retain evidence with the change record.',
+			'Check the service logs for ' . $subject . ' from before and after the change. Investigate unexplained access separately from the patch verification.'
 		);
 	}
 
@@ -1556,8 +1647,13 @@ cat /etc/os-release</code></pre><p>These read-only commands report the running k
 
 		$cutoff = time() - ( self::LOOKBACK_DAYS * DAY_IN_SECONDS );
 		$items  = array();
-		foreach ( $feed->get_items( 0, min( 40, $limit * 4 ) ) as $entry ) {
+		// MSRC can publish a large batch of Chromium records before Windows advisories.
+		$scan_limit = 'msrc' === $source_key ? 200 : min( 40, $limit * 4 );
+		foreach ( $feed->get_items( 0, $scan_limit ) as $entry ) {
 			$title       = self::clean_text( (string) $entry->get_title(), 30 );
+			if ( 'msrc' === $source_key && preg_match( '/^Chromium\b/i', $title ) && ! preg_match( '/\bWindows\b/i', $title ) ) {
+				continue;
+			}
 			$description = self::clean_text( (string) $entry->get_description(), 90 );
 			$technical_content = method_exists( $entry, 'get_content' ) ? self::clean_text( (string) $entry->get_content(), 1200 ) : '';
 			if ( '' === $technical_content ) {
@@ -1574,6 +1670,9 @@ cat /etc/os-release</code></pre><p>These read-only commands report the running k
 			}
 
 			$link = esc_url_raw( (string) $entry->get_link() );
+			if ( 'chrome_security' === $source_key ) {
+				$link = (string) preg_replace( '~^http://chromereleases\.googleblog\.com/~i', 'https://chromereleases.googleblog.com/', $link );
+			}
 			if ( '' === $title || '' === $link ) {
 				continue;
 			}
@@ -1588,8 +1687,8 @@ cat /etc/os-release</code></pre><p>These read-only commands report the running k
 				$score = (float) $score_match[1];
 			}
 			$severity = self::vendor_feed_severity( $source_key, $title, $technical_content, $search_text, $score );
-			$active   = self::has_confirmed_exploitation_language( $search_text );
-			$direct_vendor = in_array( $source_key, array( 'sonicwall_psirt', 'paloalto_psirt', 'cisco_psirt', 'wordpress_security', 'ubuntu' ), true );
+			$active   = '' !== $cve && self::has_confirmed_exploitation_language( $search_text );
+			$direct_vendor = in_array( $source_key, array( 'sonicwall_psirt', 'paloalto_psirt', 'cisco_psirt', 'wordpress_security', 'ubuntu', 'aws_security', 'chrome_security', 'msrc' ), true );
 
 			$items[] = self::item(
 				array(
@@ -1715,7 +1814,10 @@ cat /etc/os-release</code></pre><p>These read-only commands report the running k
 			return false;
 		}
 
-		return 1 === preg_match( '/\b(?:active(?:ly)?\s+exploited|active\s+exploitation|exploitation\s+(?:has\s+been\s+)?observed|exploited\s+in\s+the\s+wild|known\s+exploited|under\s+active\s+attack|weaponized)\b/i', $text );
+		if ( preg_match( '/\b(no|never|may|could|possible|potential|suspected|unconfirmed|risk of)\b.{0,48}\b(exploitation|exploited|attack)\b/i', $text ) ) {
+			return false;
+		}
+		return 1 === preg_match( '/\b(?:actively\s+exploited|active\s+exploitation|exploitation\s+(?:has\s+been\s+)?observed|exploited\s+in\s+the\s+wild|under\s+active\s+attack)\b/i', $text );
 	}
 
 	/**
@@ -1809,7 +1911,16 @@ cat /etc/os-release</code></pre><p>These read-only commands report the running k
 				continue;
 			}
 
-			if ( empty( $item['cve'] ) ) {
+			if ( self::is_catalog_roundup( $item ) ) {
+				continue;
+			}
+			if ( self::is_grouped( $item ) ) {
+				// No attribution of a roundup's exploitation, score or product to its first CVE.
+				$item['cve'] = '';
+				$item['score'] = null;
+				$item['severity'] = '';
+				$item['active_exploitation'] = false;
+			} elseif ( empty( $item['cve'] ) ) {
 				$item['cve'] = self::extract_primary_cve( $item );
 			}
 			$key = self::item_identity_key( $item );
@@ -1859,6 +1970,9 @@ cat /etc/os-release</code></pre><p>These read-only commands report the running k
 	 * Extract the first CVE identifier even when a feed omitted its CVE field.
 	 */
 	private static function extract_primary_cve( array $item ): string {
+		if ( self::is_grouped( $item ) ) {
+			return '';
+		}
 		$cve = strtoupper( trim( (string) ( $item['cve'] ?? '' ) ) );
 		if ( 1 === preg_match( '/^CVE-\d{4}-\d{4,}$/', $cve ) ) {
 			return $cve;
@@ -1983,12 +2097,7 @@ cat /etc/os-release</code></pre><p>These read-only commands report the running k
 		$primary['type'] = $primary['active_exploitation'] ? 'kev' : (string) ( $primary['type'] ?? 'advisory' );
 		$primary['priority'] = max( (int) ( $left['priority'] ?? 0 ), (int) ( $right['priority'] ?? 0 ) ) + min( 8, count( $primary['references'] ) * 2 );
 
-		$left_time  = strtotime( (string) ( $left['published'] ?? '' ) );
-		$right_time = strtotime( (string) ( $right['published'] ?? '' ) );
-		if ( ! $independent_vendor_ratings && false !== $right_time && ( false === $left_time || $right_time > $left_time ) ) {
-			$primary['published'] = $right['published'];
-		}
-
+		// A database update cannot change when the selected publisher issued its advisory.
 		return $primary;
 	}
 
@@ -2212,12 +2321,25 @@ cat /etc/os-release</code></pre><p>These read-only commands report the running k
 	private static function item_categories( array $item ): array {
 		$text       = self::item_subject_text( $item );
 		$categories = array( 'cybersecurity' );
+		$key = (string) ( $item['source_key'] ?? '' );
+		$desks = array(
+			'ubuntu' => 'linux-administration', 'aws_security' => 'cloud-security',
+			'github_advisory' => 'devops', 'github_security' => 'devops', 'openai' => 'artificial-intelligence',
+			'wordpress_security' => 'web-security', 'chrome_security' => 'web-security',
+			'cisco_psirt' => 'network-security', 'sonicwall_psirt' => 'network-security',
+		);
+		if ( isset( $desks[ $key ] ) ) {
+			$categories[] = $desks[ $key ];
+		}
+		if ( Patch_Guide::for_item( $item ) || ! empty( $item['vendor_review']['actions'] ) ) {
+			$categories[] = 'tutorials';
+		}
 		$patterns   = array(
 			'linux-administration'   => '/\b(linux(?: kernel)?|kernel\.org|ubuntu|debian|red hat|rhel|gnu|systemd|snapd|snap-confine|sudo|openssh|telnetd)\b/i',
-			'devops'                 => '/\b(devops|github|gitlab|ci\/cd|pipeline|runner|docker|container|kubernetes|helm|jenkins|build|dependency|package|npm|pypi|maven|etcd|supply chain)\b/i',
-			'artificial-intelligence' => '/\b(ai|artificial intelligence|agent|agentic|llm|langflow|openai|hugging face|model|copilot|mcp|prompt|bedrock)\b/i',
+			'devops'                 => '/\b(devops|github|gitlab|ci\/cd|pipeline|docker|container|kubernetes|helm|jenkins|build system|dependency|npm|pypi|maven|etcd|supply chain)\b/i',
+			'artificial-intelligence' => '/\b(ai|artificial intelligence|agentic|llm|langflow|openai|hugging face|language model|copilot|mcp|prompt injection|bedrock)\b/i',
 			'cloud-security'         => '/\b(cloud|aws|amazon web services|azure|google cloud|gcp|iam|kubernetes|container|tenant|service account)\b/i',
-			'windows-security'       => '/\b(microsoft|windows|active directory|ad fs|sharepoint|exchange|office|bitlocker|entra|vmswitch|winsock|ancillary function driver)\b/i',
+			'windows-security'       => '/\b(windows|active directory|ad fs|sharepoint|exchange server|microsoft office|bitlocker|vmswitch|winsock|ancillary function driver)\b/i',
 			'network-security'       => '/\b(router|firewall|secure firewall|adaptive security appliance|asa|ftd|vpn|cisco|sonicwall|fortinet|fortigate|dd-wrt|dns|network|switch|gateway|edge device|tcp|udp|ble|mesh)\b/i',
 			'web-security'           => '/\b(wordpress|web|browser|http|api|sql injection|xss|cross-site|csrf|ssrf|nginx|apache|php|codeigniter|elementor)\b/i',
 		);
@@ -2230,13 +2352,52 @@ cat /etc/os-release</code></pre><p>These read-only commands report the running k
 
 		$severity = strtoupper( (string) ( $item['severity'] ?? '' ) );
 		if (
-			'kev' === (string) ( $item['type'] ?? '' )
-			|| in_array( $severity, array( 'CRITICAL', 'HIGH', 'KNOWN EXPLOITED' ), true )
+			'' !== self::extract_primary_cve( $item )
+			&& ( 'CRITICAL' === $severity || 'Critical' === self::brief_item_rating( $item ) )
 		) {
 			$categories[] = 'critical-cves';
 		}
 
 		return array_values( array_unique( $categories ) );
+	}
+
+	/** Keep a small read-only index for archives. Never fetch news on a visitor request. */
+	private static function save_topic_updates( array $items ): void {
+		$topics = self::topic_index( $items );
+		if ( $topics && update_option( self::TOPIC_OPTION, $topics, false ) && class_exists( CloudPanel_Cache::class ) ) {
+			CloudPanel_Cache::queue();
+		}
+	}
+
+	/** Prefer recent primary sources, with at most one entry from each per desk. */
+	private static function topic_index( array $items ): array {
+		usort( $items, static fn( $a, $b ) => strtotime( $b['published'] ) <=> strtotime( $a['published'] ) );
+		$topics = array();
+		foreach ( $items as $item ) {
+			$key = (string) ( $item['source_key'] ?? '' );
+			if ( '' === $key || empty( $item['title'] ) || empty( $item['source'] )
+				|| ! str_starts_with( (string) ( $item['url'] ?? '' ), 'https://' ) ) {
+				continue;
+			}
+			foreach ( $item['categories'] as $category ) {
+				if ( isset( $topics[ $category ][ $key ] ) || count( $topics[ $category ] ?? array() ) >= 3 ) {
+					continue;
+				}
+				$topics[ $category ][ $key ] = array(
+					'title' => $item['title'], 'source' => $item['source'], 'url' => $item['url'],
+					'time' => strtotime( $item['published'] ),
+					'guide' => Patch_Guide::for_item( $item ),
+				);
+			}
+		}
+		return $topics;
+	}
+
+	/** Exclude expired notices even if cron is offline. */
+	public static function topic_updates( string $category ): array {
+		$topics = get_option( self::TOPIC_OPTION, array() );
+		$now = time();
+		return array_filter( $topics[ $category ] ?? array(), static fn( $row ) => $row['time'] <= $now && $row['time'] >= $now - self::LOOKBACK_DAYS * DAY_IN_SECONDS );
 	}
 
 	/**
